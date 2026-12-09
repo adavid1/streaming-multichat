@@ -1,6 +1,28 @@
-import tmi from 'tmi.js'
+import { createRequire } from 'node:module'
 import type { TwitchConfig } from '../../../shared/types.js'
 import { type Connector, type ConnectorOptions, createStatusHolder, errorMessage } from './connector.js'
+
+const tmi = loadTmiWithWsPackage()
+
+/**
+ * tmi.js uses `global.WebSocket` when it exists, and only falls back on the
+ * `ws` package otherwise. Since Node 22 the global is undici's WebSocket: on a
+ * dead connection (ping timeout), its close() waits for the kernel to give up
+ * on TCP (~15 min with tcp_retries2 = 15) before tmi.js can reconnect, and the
+ * chat stays silent while reported as connected. `ws` destroys the socket 30 s
+ * after close(), so tmi.js reconnects within about a minute and a half.
+ * The global is hidden only while tmi.js loads, then restored.
+ */
+function loadTmiWithWsPackage() {
+  const require = createRequire(import.meta.url)
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'WebSocket')
+  if (descriptor) delete (globalThis as { WebSocket?: unknown }).WebSocket
+  try {
+    return require('tmi.js')
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, 'WebSocket', descriptor)
+  }
+}
 
 interface Tags {
   id?: string
