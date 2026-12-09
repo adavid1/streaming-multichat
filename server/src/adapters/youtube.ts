@@ -61,8 +61,34 @@ export function createYouTubeConnector({
 
     const info = await yt.getInfo(id)
     // Ignore scheduled (upcoming) broadcasts and finished lives (replays)
-    if (!info.basic_info.is_live) return null
+    if (!isLiveNow(info)) return null
     return { id, info }
+  }
+
+  let playerRefused = false
+
+  /**
+   * YouTube sometimes refuses the player to datacenter IPs ("Sign in to confirm
+   * you're not a bot", LOGIN_REQUIRED): basic_info is then empty and is_live
+   * undefined, although the watch page data and the live chat still work.
+   * Fall back on the watch page data in that case.
+   */
+  const isLiveNow = (info: YT.VideoInfo): boolean => {
+    const fromPlayer = info.basic_info.is_live
+    const refused = fromPlayer === undefined
+    if (refused !== playerRefused) {
+      playerRefused = refused
+      const reason = info.playability_status?.status ?? 'unknown'
+      console.warn(
+        refused
+          ? `[youtube] player refused (${reason}), detecting lives from the watch page instead`
+          : '[youtube] player available again',
+      )
+    }
+    if (!refused) return fromPlayer
+    return Boolean(
+      info.livechat && !info.livechat.is_replay && info.primary_info?.view_count?.is_live,
+    )
   }
 
   const disconnectChat = () => {
@@ -105,7 +131,7 @@ export function createYouTubeConnector({
 
   const connectChat = (id: string, info: YT.VideoInfo) => {
     disconnectChat()
-    const title = info.basic_info.title ?? id
+    const title = info.basic_info.title ?? info.primary_info?.title?.toString() ?? id
     const connectedAt = Date.now()
     status.set('connecting', `Live found: ${title}`, id)
 
