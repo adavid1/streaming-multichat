@@ -28,6 +28,8 @@ const MAX_BACKOFF_MS = 5 * 60_000
 /** A chat that ends this soon after connecting is considered unavailable (disabled, restricted...). */
 const QUICK_END_MS = 90_000
 const MAX_UNAVAILABLE_BACKOFF_MS = 10 * 60_000
+/** Watch page texts of a scheduled broadcast, in French (see isLiveNow). */
+const SCHEDULED_TEXT = /en attente|planifié/i
 
 export function createYouTubeConnector({
   channelId,
@@ -75,6 +77,13 @@ export function createYouTubeConnector({
    * live ("N watching now") on every live where the player said is_live,
    * including lives whose chat is disabled, which then fail in connectChat
    * with an explicit error, as they do when the player answers.
+   *
+   * A scheduled (upcoming) broadcast has the same live flag ("N waiting"), and
+   * nothing structured tells them apart: only the texts do. The client is
+   * created with lang 'fr', so they read "1 spectateur en attente" and
+   * "Planifié pour le 11 déc. 2026" (vs "visionnages en cours" and "Diffusion
+   * lancée le ..."). If YouTube rewords them, the guard stops matching and a
+   * scheduled broadcast counts as live again: a real live is never missed.
    */
   const isLiveNow = (info: YT.VideoInfo): boolean => {
     const fromPlayer = info.basic_info.is_live
@@ -89,7 +98,11 @@ export function createYouTubeConnector({
       )
     }
     if (!refused) return fromPlayer
-    return Boolean(info.primary_info?.view_count?.is_live && !info.livechat?.is_replay)
+    const primary = info.primary_info
+    const scheduled = SCHEDULED_TEXT.test(
+      `${primary?.view_count?.view_count?.toString() ?? ''} ${primary?.published?.toString() ?? ''}`,
+    )
+    return Boolean(primary?.view_count?.is_live && !scheduled && !info.livechat?.is_replay)
   }
 
   const disconnectChat = () => {
